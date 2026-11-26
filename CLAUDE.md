@@ -60,6 +60,10 @@ build/icon.{png,icns}   generated app icon (committed; referenced by package.jso
   Disable/Enable, which goes through `applyServices` like the settings Save.
 - Window close only hides it (notifications keep working); ⌘Q quits.
 - Links / `window.open` go to the default browser (`shell.openExternal`, http/https/mailto/tel only).
+- Exception: scripted popups from the service itself (blank URL, or `window.open` with
+  features on the service's site) open in-app as an always-on-top window. WhatsApp
+  needs this for call picture-in-picture (a denied `window.open` reads as "popups
+  blocked"). Popups map to their service (`popupOwners`) so they keep its permissions.
 - Failed main-frame loads and renderer crashes are retried every 15 s.
 - Permissions: notifications, media, clipboard-read, pointerLock, openExternal and
   speaker-selection are granted only when the requesting URL is on the service's site

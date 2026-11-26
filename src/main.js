@@ -45,6 +45,8 @@ let saveBoundsTimer = null;
 
 /** service id -> { view, service, titleCount, titleDot, badgeCount, badgeDot, favicon, retryTimer } */
 const entries = new Map();
+/** popup webContents (WhatsApp call / picture-in-picture windows) -> owning entry */
+const popupOwners = new WeakMap();
 const configuredSessions = new WeakSet();
 
 const noop = () => {};
@@ -58,6 +60,8 @@ function partitionFor(id) {
 
 function entryForWebContents(wc) {
   if (!wc) return null;
+  const owner = popupOwners.get(wc);
+  if (owner) return entries.get(owner.service.id) === owner ? owner : null;
   for (const entry of entries.values()) {
     if (entry.view.webContents === wc) return entry;
   }
@@ -338,10 +342,18 @@ function createEntry(service) {
 
   const wc = view.webContents;
 
-  wc.setWindowOpenHandler(({ url }) => {
-    openExternal(url);
+  wc.setWindowOpenHandler((details) => {
+    if (isServicePopup(entry, details)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: { alwaysOnTop: true, autoHideMenuBar: true },
+      };
+    }
+    openExternal(details.url);
     return { action: 'deny' };
   });
+
+  wc.on('did-create-window', (win) => adoptPopup(entry, win));
 
   // Keep the view on the web: a dropped file or a link to another scheme would
   // otherwise replace the service page. mailto:/tel: go to the system handler.
@@ -394,6 +406,36 @@ function createEntry(service) {
   layoutEntry(entry);
   loadService(entry);
   return entry;
+}
+
+/**
+ * Scripted popups from the service itself (window.open with features, or a blank
+ * window the page fills in) stay in the app: WhatsApp uses them for calls and
+ * picture-in-picture, and treats a denied window.open as "popups blocked".
+ * Ordinary target=_blank links still go to the default browser.
+ */
+function isServicePopup(entry, { url, disposition }) {
+  if (url === '' || url === 'about:blank') return true;
+  return disposition === 'new-window' && isServiceSite(entry, url);
+}
+
+function adoptPopup(entry, win) {
+  const popupWc = win.webContents;
+  popupOwners.set(popupWc, entry);
+  win.setAlwaysOnTop(true, 'floating');
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+
+  popupWc.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: 'deny' };
+  });
+  popupWc.on('will-navigate', (event, legacyUrl) => {
+    const url = event.url ?? legacyUrl;
+    if (isServiceSite(entry, url) || url.startsWith('about:') || url.startsWith('blob:')) return;
+    event.preventDefault();
+    openExternal(url);
+  });
+  popupWc.on('context-menu', (_event, params) => showContextMenu(popupWc, params));
 }
 
 function destroyEntry(entry) {
